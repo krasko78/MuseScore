@@ -154,14 +154,16 @@ static double nudgeDistance(const EngravingItem* item, bool quickly, double rast
 {
     const double spatium = item->spatium();
 
-static double nudgeDistance(const mu::engraving::EditData& editData, qreal raster)
-{
-    const double spatium = editData.element->spatium();
-    const bool quickly = editData.modifiers & Qt::ControlModifier;
-    double distance = spatium * (quickly ? mu::engraving::MScore::nudgeStep10 : mu::engraving::MScore::nudgeStep);
+    double distance = 0.0;
+    if (item->isBeam() && !item->isBeam()) { // krasko: do not treat beams differently (always false)
+        distance = quickly ? spatium : spatium * 0.25;
+    }
+    else {
+        distance = spatium * (quickly ? mu::engraving::MScore::nudgeStep10 : mu::engraving::MScore::nudgeStep) * 0.75; // krasko: high precision
+    }
 
     if (raster > 0) {
-        distance = std::max(distance, spatium / raster);
+        //distance = std::max(distance, spatium / raster); // krasko: do not snap to raster when high precision nudging is enabled
     }
 
     return distance;
@@ -4028,19 +4030,24 @@ void NotationInteraction::nudgeAnchors(MoveDirection d)
     const bool quickly = m_editData.modifiers & notation::ControlModifier;
     const double hRaster = gridRaster(element, muse::Orientation::Horizontal);
     const double vRaster = gridRaster(element, muse::Orientation::Vertical);
+    double raster = 0; // krasko
 
     switch (d) {
     case MoveDirection::Left:
-        m_editData.delta = PointF(-nudgeDistance(element, quickly, hRaster), 0);
+        raster = appshellConfiguration()->enableHighPrecisionNudging() ? 0 : hRaster; // krasko
+        m_editData.delta = PointF(-nudgeDistance(element, quickly, raster), 0); // krasko
         break;
     case MoveDirection::Right:
-        m_editData.delta = PointF(nudgeDistance(element, quickly, hRaster), 0);
+        raster = appshellConfiguration()->enableHighPrecisionNudging() ? 0 : hRaster; // krasko
+        m_editData.delta = PointF(nudgeDistance(element, quickly, raster), 0); // krasko
         break;
     case MoveDirection::Up:
-        m_editData.delta = PointF(0, -nudgeDistance(element, quickly, vRaster));
+        raster = appshellConfiguration()->enableHighPrecisionNudging() ? 0 : vRaster; // krasko
+        m_editData.delta = PointF(0, -nudgeDistance(element, quickly, raster)); // krasko
         break;
     case MoveDirection::Down:
-        m_editData.delta = PointF(0, nudgeDistance(element, quickly, vRaster));
+        raster = appshellConfiguration()->enableHighPrecisionNudging() ? 0 : vRaster; // krasko
+        m_editData.delta = PointF(0, nudgeDistance(element, quickly, raster)); // krasko
         break;
     case MoveDirection::Undefined:
         UNREACHABLE;
@@ -4308,11 +4315,9 @@ bool NotationInteraction::handleKeyPress(const EditKeyInput& input)
 
     MoveDirection direction = MoveDirection::Undefined;
 
-    qreal raster = 0;
-
-    switch (event->key()) {
-    case Qt::Key_Tab:
-    case Qt::Key_F2:
+    switch (input.key) {
+    case Key_Tab:
+    case Key_F2: // krasko
         if (!editElem->hasGrips()) {
             return false;
         }
@@ -4326,25 +4331,17 @@ bool NotationInteraction::handleKeyPress(const EditKeyInput& input)
         editElem->prevGrip(m_editData);
         notifyAboutNotationChanged();
         return true;
-    case Qt::Key_Left:
+    case Key_Left:
         direction = MoveDirection::Left;
-        raster = appshellConfiguration()->enableHighPrecisionNudging() ? 0 : hRaster;
-        m_editData.delta = PointF(-nudgeDistance(m_editData, raster), 0);
         break;
-    case Qt::Key_Right:
+    case Key_Right:
         direction = MoveDirection::Right;
-        raster = appshellConfiguration()->enableHighPrecisionNudging() ? 0 : hRaster;
-        m_editData.delta = PointF(nudgeDistance(m_editData, raster), 0);
         break;
-    case Qt::Key_Up:
+    case Key_Up:
         direction = MoveDirection::Up;
-        raster = appshellConfiguration()->enableHighPrecisionNudging() ? 0 : vRaster;
-        m_editData.delta = PointF(0, -nudgeDistance(m_editData, raster));
         break;
-    case Qt::Key_Down:
+    case Key_Down:
         direction = MoveDirection::Down;
-        raster = appshellConfiguration()->enableHighPrecisionNudging() ? 0 : vRaster;
-        m_editData.delta = PointF(0, nudgeDistance(m_editData, raster));
         break;
     default:
         return false;
@@ -4464,7 +4461,7 @@ bool NotationInteraction::isTextCursorBlinking() const
     const TextBase* editedElement = editedText();
     const TextCursor* cursor = editedElement ? editedElement->cursor() : nullptr;
 
-    return cursor && !cursor->hasSelection();
+    return cursor /*&& !cursor->hasSelection()*/; // krasko: do not hide cursor when text is selected
 }
 
 muse::async::Notification NotationInteraction::textCursorBlinkingChanged() const
@@ -4495,13 +4492,8 @@ void NotationInteraction::updateTextCursorVisibility()
     // Whenever the cursor moves, we update its visibility.
     // If it has to be visible, we display it immediately
     // regardless of the blinking, and restart the blinking.
-    bool showCursor = true;
-    cursor->setVisible(showCursor);
-    if (showCursor) {
-        startTextCursorBlinkTimer();
-    } else {
-        stopTextCursorBlinkTimer();
-    }
+    cursor->setVisible(true/*!cursor->hasSelection()*/); // krasko: do not hide cursor when text is selected
+
     m_textCursorBlinkingChanged.notify();
 }
 
@@ -4846,11 +4838,15 @@ bool NotationInteraction::editElement(const EditKeyInput& input)
         if (isGripEditStarted()) {
             updateGripAnchorLines();
         }
+
+        if (isTextEditingStarted()) { // krasko start
+            notifyAboutTextEditingChanged();
+        } // krasko end
     }
 
-    if (isTextEditingStarted()) {
-        notifyAboutTextEditingChanged();
-    }
+    //if (isTextEditingStarted()) { // krasko start
+    //    notifyAboutTextEditingChanged();
+    //} // krasko end
 
     return handled;
 }
