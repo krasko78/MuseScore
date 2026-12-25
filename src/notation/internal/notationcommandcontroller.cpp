@@ -514,6 +514,7 @@ muse::Ret NotationCommandController::resetState()
         return muse::make_ok();
     } else if (interaction->isEditingElement()) {
         interaction->endEditElement();
+        return muse::make_ok(); // krasko: exit edit mode but keep element selected
     }
 
     if (!interaction->selection()->isNone()) {
