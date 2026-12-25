@@ -187,6 +187,11 @@ const muse::mpe::PlaybackData& NotationPlayback::trackPlaybackData(const engravi
     return m_playbackModel.resolveTrackPlaybackData(trackId);
 }
 
+PitchSet NotationPlayback::soundingPitches(muse::audio::secs_t position, const engraving::InstrumentTrackIdSet& tracks) const
+{
+    return m_playbackModel.soundingPitches(muse::secs_to_usecs(position).raw(), tracks);
+}
+
 void NotationPlayback::triggerEventsForItems(const std::vector<const EngravingItem*>& items, muse::mpe::duration_t duration,
                                              bool flushSound)
 {
@@ -297,6 +302,16 @@ muse::audio::secs_t NotationPlayback::playedTickToSec(tick_t tick) const
     }
 
     return sc->tempoTimeline(m_playbackModel.isPlayRepeatsEnabled()).utick2utime(tick);
+}
+
+muse::audio::secs_t NotationPlayback::utickToSec(tick_t utick) const
+{
+    const mu::engraving::Score* sc = score();
+    if (!sc) {
+        return 0;
+    }
+
+    return sc->utickToPlayedTime(utick, m_playbackModel.isPlayRepeatsEnabled());
 }
 
 tick_t NotationPlayback::secToPlayedTick(muse::audio::secs_t sec) const

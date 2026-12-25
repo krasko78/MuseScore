@@ -161,6 +161,7 @@ muse::async::Promise<muse::Ret> StartupScenario::runAfterSplashScreen()
     const Uri startupUri = startupPageUri(modeType);
     return async::make_promise<Ret>([this, modeType, startupUri](auto resolve, auto) {
         interactive()->open(startupUri).onResolve(this, [this, modeType, resolve](const Val&) mutable {
+            m_startupPageOpened.notify();
             onStartupPageOpened(modeType);
             (void)resolve(muse::make_ok());
         });
@@ -171,6 +172,11 @@ muse::async::Promise<muse::Ret> StartupScenario::runAfterSplashScreen()
 bool StartupScenario::startupCompleted() const
 {
     return m_startupCompleted;
+}
+
+muse::async::Notification StartupScenario::startupPageOpened() const
+{
+    return m_startupPageOpened;
 }
 
 StartupModeType StartupScenario::resolveStartupModeType() const
@@ -194,10 +200,10 @@ void StartupScenario::onStartupPageOpened(StartupModeType modeType)
     case StartupModeType::StartEmpty:
         break;
     case StartupModeType::StartWithNewScore:
-        commandDispatcher()->dispatch(project::PROJECT_NEW_COMMAND);
+        commandDispatcher()->dispatch(project::NewCommand {});
         break;
     case StartupModeType::ContinueLastSession:
-        commandDispatcher()->dispatch(project::PROJECT_CONTINUE_LAST_SESSION_COMMAND);
+        commandDispatcher()->dispatch(project::ContinueLastSessionCommand {});
         break;
     case StartupModeType::Recovery:
         restoreLastSession();
@@ -294,8 +300,10 @@ void StartupScenario::checkAndShowMuseSamplerStatusIfNeed()
 
 void StartupScenario::openScore(const project::ProjectFile& file)
 {
-    commandDispatcher()->dispatch(project::PROJECT_OPEN_COMMAND,
-                                  { { "url", muse::Val(file.url.toString()) }, { "display_name", muse::Val(file.displayNameOverride) } });
+    commandDispatcher()->dispatch(project::OpenCommand {
+        file.url.toString().toStdString(),
+        file.displayNameOverride.toStdString()
+    });
 }
 
 void StartupScenario::restoreLastSession()

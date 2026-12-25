@@ -54,7 +54,9 @@ StyledDialogView {
     }
 
     Component.onCompleted: {
-        theInstrumentsOnScoreModel.load()
+        if (root.canSelectMultipleInstruments) {
+            theInstrumentsOnScoreModel.load()
+        }
     }
 
     InstrumentsOnScoreListModel {
@@ -73,6 +75,7 @@ StyledDialogView {
 
             canSelectMultipleInstruments: root.canSelectMultipleInstruments
             currentInstrumentId: root.currentInstrumentId
+            highlightsNewInstruments: true
 
             navigationSection: root.navigationSection
 

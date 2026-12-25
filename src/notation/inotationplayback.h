@@ -31,6 +31,7 @@
 #include "async/channel.h"
 #include "mpe/events.h"
 #include "engraving/types/types.h"
+#include "notationtypes.h"
 
 #include "types/loopboundaries.h"
 #include "types/tempo.h"
@@ -62,6 +63,7 @@ public:
     virtual std::optional<std::string> trackName(const engraving::InstrumentTrackId& trackId) const = 0;
 
     virtual const muse::mpe::PlaybackData& trackPlaybackData(const engraving::InstrumentTrackId& trackId) const = 0;
+    virtual PitchSet soundingPitches(muse::audio::secs_t position, const engraving::InstrumentTrackIdSet& tracks) const = 0;
 
     virtual void triggerEventsForItems(const std::vector<const engraving::EngravingItem*>& items, muse::mpe::duration_t duration,
                                        bool flushSound) = 0;
@@ -77,6 +79,8 @@ public:
     virtual muse::async::Channel<muse::audio::secs_t> totalPlayTimeChanged() const = 0;
 
     virtual muse::audio::secs_t playedTickToSec(muse::midi::tick_t tick) const = 0;
+    //! NOTE: utick is always in expanded repeat space (e.g. automation curves)
+    virtual muse::audio::secs_t utickToSec(muse::midi::tick_t utick) const = 0;
     virtual muse::midi::tick_t secToPlayedTick(muse::audio::secs_t sec) const = 0;
     virtual muse::midi::tick_t secToTick(muse::audio::secs_t sec) const = 0;
 

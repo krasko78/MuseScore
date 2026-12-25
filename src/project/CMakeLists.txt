@@ -44,6 +44,7 @@ target_sources(project PRIVATE
     ideletecloudscorescenario.h
     iprojectsession.h
     projectcommands.h
+    projectcommandsenums.h
     notationpageinfo.cpp
     notationpageinfo.h
 
@@ -81,6 +82,9 @@ target_sources(project PRIVATE
     internal/convertfiletoscorescenario.h
     internal/deletecloudscorescenario.cpp
     internal/deletecloudscorescenario.h
+    internal/idownloadfileservice.h
+    internal/downloadfileservice.cpp
+    internal/downloadfileservice.h
     internal/iprojectcommandscontroller.h
     internal/projectactionscontroller.cpp
     internal/projectactionscontroller.h

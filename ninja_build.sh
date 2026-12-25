@@ -48,7 +48,6 @@ MUSESCORE_MODULE_UPDATE=${MUSESCORE_MODULE_UPDATE:-"ON"}
 MUSESCORE_BUILD_VST_MODULE=${MUSESCORE_BUILD_VST_MODULE:-"OFF"}
 MUSESCORE_BUILD_WEBSOCKET=${MUSESCORE_BUILD_WEBSOCKET:-"OFF"}
 MUSESCORE_BUILD_PIPEWIRE_AUDIO_DRIVER=${MUSESCORE_BUILD_PIPEWIRE_AUDIO_DRIVER:-"OFF"}
-MUSESCORE_MODULE_DOCKWINDOW_KDDOCKWIDGETS_V2=${MUSESCORE_MODULE_DOCKWINDOW_KDDOCKWIDGETS_V2:-"ON"}
 MUSESCORE_COMPILE_USE_UNITY=${MUSESCORE_COMPILE_USE_UNITY:-"ON"}
 MUSESCORE_COMPILE_USE_PCH=${MUSESCORE_COMPILE_USE_PCH:-"ON"}
 MUSESCORE_DEBUG_INFO=${MUSESCORE_DEBUG_INFO:-"ON"}
@@ -83,13 +82,17 @@ echo "ninja version $(ninja --version)"
 function do_build() {
     BUILD_TYPE=$1
 
-    # MSVC only: an empty format means no debug info.
-    # Unset it otherwise, so that a value cached by a previous OFF build doesn't stick.
+    # MSVC: an empty format means no debug info.
+    # GCC and Clang: CMake's default RelWithDebInfo flags without -g.
+    # Unset them otherwise, so that values cached by a previous OFF build don't stick.
     EXTRA_ARGS=()
     if [ "$MUSESCORE_DEBUG_INFO" == "OFF" ]; then
         EXTRA_ARGS+=(-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=)
+        if [[ "$OSTYPE" != msys* && "$OSTYPE" != cygwin* ]]; then
+            EXTRA_ARGS+=("-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O2 -DNDEBUG" "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -DNDEBUG")
+        fi
     else
-        EXTRA_ARGS+=(-UCMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
+        EXTRA_ARGS+=(-UCMAKE_MSVC_DEBUG_INFORMATION_FORMAT -UCMAKE_C_FLAGS_RELWITHDEBINFO -UCMAKE_CXX_FLAGS_RELWITHDEBINFO)
     fi
 
     cmake .. -GNinja \
@@ -113,7 +116,6 @@ function do_build() {
         -DMUSE_MODULE_VST="${MUSESCORE_BUILD_VST_MODULE}" \
         -DMUSE_MODULE_NETWORK_WEBSOCKET="${MUSESCORE_BUILD_WEBSOCKET}" \
         -DMUSE_MODULE_AUDIO_PIPEWIRE="${MUSESCORE_BUILD_PIPEWIRE_AUDIO_DRIVER}" \
-        -DMUSE_MODULE_DOCKWINDOW_KDDOCKWIDGETS_V2="${MUSESCORE_MODULE_DOCKWINDOW_KDDOCKWIDGETS_V2}" \
         -DCMAKE_SKIP_RPATH="${MUSESCORE_NO_RPATH}" \
         -DMUSE_COMPILE_USE_UNITY="${MUSESCORE_COMPILE_USE_UNITY}" \
         -DMUSE_COMPILE_USE_PCH="${MUSESCORE_COMPILE_USE_PCH}" \
@@ -170,7 +172,7 @@ case $TARGET in
         # Generate compile_commands.json file (https://clang.llvm.org/docs/JSONCompilationDatabase.html)
         mkdir -p build/compile_commands
         cd build/compile_commands
-        cmake .. -GNinja \
+        cmake ../.. -GNinja \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=1 \
             -DMUSE_COMPILE_USE_UNITY=OFF \
             -DCMAKE_BUILD_TYPE="Debug" \

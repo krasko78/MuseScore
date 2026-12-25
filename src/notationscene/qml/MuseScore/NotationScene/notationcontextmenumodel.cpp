@@ -35,8 +35,10 @@
 #include "notation/imasternotation.h"
 #include "notation/inotation.h"
 #include "notation/inotationselection.h"
+#include "notation/notationcommands.h"
 
-#include "notationscene/notationcommands.h"
+#include "notationscene/notationmenus.h"
+
 #include "palette/palettecommands.h"
 #include "instrumentsscene/instrumentscommands.h"
 
@@ -48,19 +50,48 @@ using namespace mu::instrumentsscene;
 using namespace muse;
 using namespace muse::uicomponents;
 
-void NotationContextMenuModel::loadItems(int elementType)
+void NotationContextMenuModel::loadElementItems(int elementType)
 {
     AbstractMenuModel::load();
 
     MenuItemList items = makeItemsByElementType(static_cast<ElementType>(elementType));
+    appendAutomationLaneItemsIfNeed(items);
+    setItems(items);
+}
 
+void NotationContextMenuModel::loadAutomationPointItems()
+{
+    AbstractMenuModel::load();
+
+    MenuItemList items = makeAutomationPointItems();
+    appendAutomationLaneItemsIfNeed(items);
+    setItems(items);
+}
+
+void NotationContextMenuModel::appendAutomationLaneItemsIfNeed(MenuItemList& items)
+{
     const INotationAutomationPtr automation = this->automation();
-    if (automation && automation->isAutomationModeEnabled()) {
-        items << makeSeparator()
-              << makeMenu(TranslatableString("notation/automation", "Automation type"), makeAutomationLaneItems());
+    if (!automation || !automation->isAutomationModeEnabled()) {
+        return;
+    }
+    items << makeSeparator();
+    items << makeMenu(TranslatableString("notation/automation", "Automation type"), makeAutomationLaneItems());
+}
+
+MenuItemList NotationContextMenuModel::makeAutomationPointItems()
+{
+    MenuItemList items;
+
+    const AutomationDeleteCommand command { HorizontalDirection::Right };
+
+    MenuItem* item = makeMenuItem(command, TranslatableString("notation/automation", "Delete node"));
+    IF_ASSERT_FAILED(item) {
+        return items;
     }
 
-    setItems(items);
+    items << item;
+
+    return items;
 }
 
 MenuItemList NotationContextMenuModel::makeItemsByElementType(ElementType elementType)
@@ -105,9 +136,9 @@ MenuItemList NotationContextMenuModel::makeItemsByElementType(ElementType elemen
 MenuItemList NotationContextMenuModel::makePageItems()
 {
     MenuItemList items {
-        makeMenuItem(OPEN_EDIT_STYLE_COMMAND),
-        makeMenuItem(OPEN_PAGE_SETTINGS_COMMAND),
-        makeMenuItem(LOAD_STYLE_COMMAND),
+        makeMenuItem(OpenEditStyleCommand::id),
+        makeMenuItem(OpenPageSettingsCommand::id),
+        makeMenuItem(LoadStyleCommand::id),
     };
 
     return items;
@@ -116,11 +147,11 @@ MenuItemList NotationContextMenuModel::makePageItems()
 MenuItemList NotationContextMenuModel::makeDefaultCopyPasteItems()
 {
     MenuItemList items {
-        makeMenuItem(CUT_COMMAND),
-        makeMenuItem(COPY_COMMAND),
-        makeMenuItem(PASTE_COMMAND),
-        makeMenuItem(COPY_PASTE_SWAP_COMMAND),
-        makeMenuItem(DELETE_COMMAND),
+        makeMenuItem(CutCommand::id),
+        makeMenuItem(CopyCommand::id),
+        makeMenuItem(PasteDefaultCommand::id),
+        makeMenuItem(CopyPasteSwapCommand::id),
+        makeMenuItem(DeleteCommand::id),
     };
 
     return items;
@@ -129,36 +160,36 @@ MenuItemList NotationContextMenuModel::makeDefaultCopyPasteItems()
 MenuItemList NotationContextMenuModel::makeMeasureItems()
 {
     MenuItemList items = {
-        makeMenuItem(CUT_COMMAND),
-        makeMenuItem(COPY_COMMAND),
-        makeMenuItem(PASTE_COMMAND),
-        makeMenuItem(COPY_PASTE_SWAP_COMMAND),
+        makeMenuItem(CutCommand::id),
+        makeMenuItem(CopyCommand::id),
+        makeMenuItem(PasteDefaultCommand::id),
+        makeMenuItem(CopyPasteSwapCommand::id),
     };
 
     items << makeSeparator();
 
-    MenuItem* clearItem = makeMenuItem(DELETE_COMMAND);
+    MenuItem* clearItem = makeMenuItem(DeleteCommand::id);
     clearItem->setTitle(TranslatableString("notation", "Clear measures"));
-    MenuItem* deleteItem = makeMenuItem(REMOVE_SELECTED_RANGE_COMMAND);
+    clearItem->setIcon(ui::IconCode::Code::ERASER);
+    MenuItem* deleteItem = makeMenuItem(RemoveSelectedRangeCommand::id);
     deleteItem->setTitle(TranslatableString("notation", "Delete measures"));
     items << clearItem;
     items << deleteItem;
 
     items << makeSeparator();
 
-    if (isDrumsetStaff()) {
-        items << makeMenuItem(OPEN_CUSTOMIZE_KIT_COMMAND);
-    }
-
-    items << makeMenuItem(OPEN_STAFF_PROPERTIES_COMMAND);
-    items << makeSeparator();
     items << makeMenu(TranslatableString("notation", "Insert measures"), makeInsertMeasuresItems());
-    if (projectSession()->currentNotation()->viewMode() == mu::notation::ViewMode::PAGE) {
-        items << makeMenu(TranslatableString("notation", "Move measures"), makeMoveMeasureItems());
-    }
-    items << makeMenuItem(MAKE_INTO_SYSTEM_COMMAND);
+
+    items << makeMenu(TranslatableString("notation", "System && page layout"), makeSystemAndPageLayoutItems());
     items << makeSeparator();
-    items << makeMenuItem(OPEN_MEASURE_PROPERTIES_COMMAND);
+
+    items << makeMenuItem(OpenMeasurePropertiesCommand::id);
+    items << makeMenuItem(OpenStaffPropertiesCommand::id);
+
+    if (isDrumsetStaff()) {
+        items << makeSeparator();
+        items << makeMenuItem(OpenCustomizeKitCommand::id);
+    }
 
     return items;
 }
@@ -167,7 +198,7 @@ MenuItemList NotationContextMenuModel::makeStaffTextItems()
 {
     MenuItemList items = makeElementItems();
     items << makeSeparator();
-    items << makeMenuItem(OPEN_STAFF_TEXT_PROPERTIES_COMMAND);
+    items << makeMenuItem(OpenStaffTextPropertiesCommand::id);
 
     return items;
 }
@@ -176,7 +207,7 @@ MenuItemList NotationContextMenuModel::makeSystemTextItems()
 {
     MenuItemList items = makeElementItems();
     items << makeSeparator();
-    items << makeMenuItem(OPEN_SYSTEM_TEXT_PROPERTIES_COMMAND);
+    items << makeMenuItem(OpenSystemTextPropertiesCommand::id);
 
     return items;
 }
@@ -185,7 +216,7 @@ MenuItemList NotationContextMenuModel::makeTimeSignatureItems()
 {
     MenuItemList items = makeElementItems();
     items << makeSeparator();
-    items << makeMenuItem(OPEN_TIME_SIGNATURE_PROPERTIES_COMMAND);
+    items << makeMenuItem(OpenTimeSignaturePropertiesCommand::id);
 
     return items;
 }
@@ -194,7 +225,7 @@ MenuItemList NotationContextMenuModel::makeInstrumentNameItems()
 {
     MenuItemList items = makeElementItems();
     items << makeSeparator();
-    items << makeMenuItem(OPEN_STAFF_PROPERTIES_COMMAND);
+    items << makeMenuItem(OpenStaffPropertiesCommand::id);
 
     return items;
 }
@@ -213,11 +244,11 @@ MenuItemList NotationContextMenuModel::makeHarmonyItems()
         engraving::EngravingObject* parent = element->isHarmony() ? element->ownershipParent() : nullptr;
         bool hasLinkedFretboardDiagram = parent && parent->isFretDiagram();
         if (!hasLinkedFretboardDiagram) {
-            items << makeMenuItem(ADD_FRETBOARD_DIAGRAM_COMMAND);
+            items << makeMenuItem(AddFretboardDiagramCommand::id);
         }
     }
 
-    items << makeMenuItem(OPEN_REALIZECHORDSYMBOLS_COMMAND);
+    items << makeMenuItem(OpenRealizeChordSymbolsCommand::id);
 
     return items;
 }
@@ -234,7 +265,7 @@ MenuItemList NotationContextMenuModel::makeFretboardDiagramItems()
     const engraving::FretDiagram* fretDiagram = engraving::toFretDiagram(element);
     if (!fretDiagram->harmony()) {
         items << makeSeparator();
-        items << makeMenuItem(ADD_CHORD_TEXT_COMMAND, TranslatableString("notation", "Add c&hord symbol"));
+        items << makeMenuItem(AddChordTextCommand::id, TranslatableString("notation", "Add c&hord symbol"));
     }
 
     return items;
@@ -243,10 +274,10 @@ MenuItemList NotationContextMenuModel::makeFretboardDiagramItems()
 MenuItemList NotationContextMenuModel::makeElementInFretBoxItems()
 {
     MenuItemList items {
-        makeMenuItem(COPY_COMMAND)
+        makeMenuItem(CopyCommand::id)
     };
 
-    MenuItem* hideItem = makeMenuItem(DELETE_COMMAND);
+    MenuItem* hideItem = makeMenuItem(DeleteCommand::id);
     hideItem->setTitle(TranslatableString("notation", "Hide"));
     hideItem->setIcon(ui::IconCode::Code::NONE);
 
@@ -300,7 +331,7 @@ MenuItemList NotationContextMenuModel::makeElementItems()
 
     if (element && element->isEditable()) {
         items << makeSeparator();
-        items << makeMenuItem(EDIT_ELEMENT_COMMAND);
+        items << makeMenuItem(EditElementCommand::id);
     }
 
     items << makeSeparator()
@@ -311,32 +342,74 @@ MenuItemList NotationContextMenuModel::makeElementItems()
 
 MenuItemList NotationContextMenuModel::makeInsertMeasuresItems()
 {
-    MenuItemList items {
-        makeMenuItem(InsertMeasuresAfterSelectionCommand::id, TranslatableString("notation", "After selection…")),
-        makeMenuItem(InsertMeasuresCommand::id, TranslatableString("notation", "Before selection…")),
-        makeSeparator(),
-        makeMenuItem(InsertMeasuresAtStartOfScoreCommand::id, TranslatableString("notation", "At start of score…")),
-        makeMenuItem(AppendMeasuresCommand::id, TranslatableString("notation", "At end of score…"))
-    };
+    return makeItems(MEASURES_MENU_COMMANDS);
+}
+
+MenuItemList NotationContextMenuModel::makeSystemAndPageLayoutItems()
+{
+    MenuItemList items;
+
+    INotationSelectionPtr sel = selection();
+    if (!sel) {
+        return items;
+    }
+
+    std::vector<engraving::System*> systems = sel->selectedSystems();
+    std::vector<engraving::Page*> pages = sel->pagesContainingSelection();
+    int nSystems = static_cast<int>(systems.size());
+    int nMeasures = static_cast<int>(sel->measureBasesInSelection().size());
+    int nPages = static_cast<int>(pages.size());
+    bool systemslocked = System::allLocked(systems);
+    bool pageslocked = Page::allLocked(pages);
+
+    items << makeSystemLayoutItems(systemslocked, nSystems, nMeasures);
+    items << makeSeparator();
+    items << makePageLayoutItems(pageslocked, nPages, nSystems);
+    items << makeSeparator();
+    items << makeMenuItem(OpenBreaksCommand::id);
 
     return items;
 }
 
-MenuItemList NotationContextMenuModel::makeMoveMeasureItems()
+MenuItemList NotationContextMenuModel::makeSystemLayoutItems(bool locked, int nSystems, int nMeasures)
 {
-    MenuItemList items {
-        makeMenuItem(MOVE_MEASURE_TO_PREV_SYSTEM_COMMAND, TranslatableString("notation", "To previous system")),
-        makeMenuItem(MOVE_MEASURE_TO_NEXT_SYSTEM_COMMAND, TranslatableString("notation", "To next system"))
-    };
+    TranslatableString lockLabel = locked ? TranslatableString("notation", "Unlock selected system(s)", nullptr, nSystems)
+                                   : TranslatableString("notation", "Lock selected system(s)", nullptr, nSystems);
+    MenuItem* systemLockMenuItem = makeMenuItem(ToggleSystemLockCommand::id, lockLabel);
+    systemLockMenuItem->setIcon(locked ? ui::IconCode::Code::LOCK_CLOSED : ui::IconCode::Code::LOCK_OPEN);
 
-    return items;
+    return {
+        systemLockMenuItem,
+        makeMenuItem(MoveMeasureToPrevSystemCommand::id,
+                     TranslatableString("notation", "Move measure(s) to previous system", nullptr, nMeasures)),
+        makeMenuItem(MoveMeasureToNextSystemCommand::id,
+                     TranslatableString("notation", "Move measure(s) to next system", nullptr, nMeasures)),
+        makeMenuItem(MakeIntoSystemCommand::id)
+    };
+}
+
+MenuItemList NotationContextMenuModel::makePageLayoutItems(bool locked, int nPages, int nSystems)
+{
+    TranslatableString lockLabel = locked ? TranslatableString("notation", "Unlock selected page(s)", nullptr, nPages)
+                                   : TranslatableString("notation", "Lock selected page(s)", nullptr, nPages);
+    MenuItem* pageLockMenuItem = makeMenuItem(TogglePageLockCommand::id, lockLabel);
+    pageLockMenuItem->setIcon(locked ? ui::IconCode::Code::LOCK_CLOSED : ui::IconCode::Code::LOCK_OPEN);
+
+    return {
+        pageLockMenuItem,
+        makeMenuItem(MoveSystemToPrevPageCommand::id,
+                     TranslatableString("notation", "Move system(s) to previous page", nullptr, nSystems)),
+        makeMenuItem(MoveSystemToNextPageCommand::id,
+                     TranslatableString("notation", "Move system(s) to next page", nullptr, nSystems)),
+        makeMenuItem(MakeIntoPageCommand::id)
+    };
 }
 
 MenuItemList NotationContextMenuModel::makeChangeInstrumentItems()
 {
     MenuItemList items = makeElementItems();
     items << makeSeparator();
-    items << makeMenuItem(INSTRUMENTS_CHANGE_COMMAND);
+    items << makeMenuItem(ChangeInstrumentCommand::id);
 
     return items;
 }
@@ -344,13 +417,13 @@ MenuItemList NotationContextMenuModel::makeChangeInstrumentItems()
 MenuItemList NotationContextMenuModel::makeVerticalBoxItems()
 {
     MenuItemList addMenuItems;
-    addMenuItems << makeMenuItem(ADD_FRAME_TEXT_COMMAND);
-    addMenuItems << makeMenuItem(ADD_TITLE_TEXT_COMMAND);
-    addMenuItems << makeMenuItem(ADD_SUBTITLE_TEXT_COMMAND);
-    addMenuItems << makeMenuItem(ADD_COMPOSER_TEXT_COMMAND);
-    addMenuItems << makeMenuItem(ADD_LYRICIST_TEXT_COMMAND);
-    addMenuItems << makeMenuItem(ADD_PART_TEXT_COMMAND);
-    addMenuItems << makeMenuItem(ADD_IMAGE_COMMAND);
+    addMenuItems << makeMenuItem(AddFrameTextCommand::id);
+    addMenuItems << makeMenuItem(AddTitleTextCommand::id);
+    addMenuItems << makeMenuItem(AddSubtitleTextCommand::id);
+    addMenuItems << makeMenuItem(AddComposerTextCommand::id);
+    addMenuItems << makeMenuItem(AddLyricistTextCommand::id);
+    addMenuItems << makeMenuItem(AddPartTextCommand::id);
+    addMenuItems << makeMenuItem(AddImageCommand::id);
 
     MenuItemList items = makeElementItems();
     items << makeSeparator();
@@ -362,8 +435,8 @@ MenuItemList NotationContextMenuModel::makeVerticalBoxItems()
 MenuItemList NotationContextMenuModel::makeHorizontalBoxItems()
 {
     MenuItemList addMenuItems;
-    addMenuItems << makeMenuItem(ADD_FRAME_TEXT_COMMAND);
-    addMenuItems << makeMenuItem(ADD_IMAGE_COMMAND);
+    addMenuItems << makeMenuItem(AddFrameTextCommand::id);
+    addMenuItems << makeMenuItem(AddImageCommand::id);
 
     MenuItemList items = makeElementItems();
     items << makeSeparator();
@@ -385,11 +458,11 @@ MenuItemList NotationContextMenuModel::makeHairpinItems()
 
     const engraving::Hairpin* h = toHairpinSegment(element)->hairpin();
 
-    MenuItem* snapPrev = makeMenuItem(TOGGLE_SNAP_TO_PREV_COMMAND);
+    MenuItem* snapPrev = makeMenuItem(ToggleSnapToPrevCommand::id);
     snapPrev->setChecked(h->snapToItemBefore());
     items << snapPrev;
 
-    MenuItem* snapNext = makeMenuItem(TOGGLE_SNAP_TO_NEXT_COMMAND);
+    MenuItem* snapNext = makeMenuItem(ToggleSnapToNextCommand::id);
     snapNext->setChecked(h->snapToItemAfter());
     items << snapNext;
 
@@ -409,7 +482,7 @@ MenuItemList NotationContextMenuModel::makeGradualTempoChangeItems()
 
     const engraving::GradualTempoChange* gtc = toGradualTempoChangeSegment(element)->tempoChange();
 
-    MenuItem* snapNext = makeMenuItem(TOGGLE_SNAP_TO_NEXT_COMMAND);
+    MenuItem* snapNext = makeMenuItem(ToggleSnapToNextCommand::id);
     snapNext->setChecked(gtc->snapToItemAfter());
     items << snapNext;
 
@@ -445,12 +518,12 @@ MenuItemList NotationContextMenuModel::makeTextItems()
 
 MenuItem* NotationContextMenuModel::makeEditStyle(const EngravingItem* element)
 {
-    MenuItem* item = makeMenuItem(OPEN_EDIT_STYLE_COMMAND);
+    MenuItem* item = makeMenuItem(OpenEditStyleCommand::id);
 
     if (element) {
         std::string pageCode = EditStyleUtils::pageCodeForElement(element).toStdString();
         if (!pageCode.empty()) {
-            rcommand::CommandQuery query(OPEN_EDIT_STYLE_COMMAND);
+            rcommand::CommandQuery query(OpenEditStyleCommand::id);
             query.addParam("page_code", Val(pageCode));
 
             std::string subPageCode = EditStyleUtils::subPageCodeForElement(element).toStdString();
@@ -508,14 +581,13 @@ MenuItemList NotationContextMenuModel::makeAutomationLaneItems()
 
 MenuItem* NotationContextMenuModel::makeAutomationLaneItem(AutomationLane lane, const TranslatableString& title)
 {
-    MenuItem* item = makeMenuItem(SELECT_AUTOMATION_TYPE_COMMAND, title);
+    MenuItem* item = makeMenuItem(SelectAutomationTypeCommand::id, title);
     if (!item) {
         return item;
     }
 
-    rcommand::CommandQuery query(SELECT_AUTOMATION_TYPE_COMMAND);
-    query.addParam("type", Val(std::string(automationLaneToString(lane))));
-    item->setCommandQuery(query);
+    item->setCommandQuery(rcommand::make_query(SelectAutomationTypeCommand::id,
+                                               rcommand::toInputParams(SelectAutomationTypeCommand { lane })));
 
     item->setChecked(notationConfiguration()->currentAutomationLane() == lane);
 

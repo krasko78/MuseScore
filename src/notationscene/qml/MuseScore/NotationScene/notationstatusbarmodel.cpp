@@ -40,9 +40,9 @@
 #include "notation/inotationaccessibility.h"
 #include "notation/inotationstyle.h" // IWYU pragma: keep
 #include "notation/inotationundostack.h" // IWYU pragma: keep
-#include "notation/inotationviewstate.h" // IWYU pragma: keep
+#include "notation/view/inotationviewstate.h" // IWYU pragma: keep
 
-#include "notationscene/notationcommands.h"
+#include "notation/notationcommands.h"
 #include "workspace/workspacecommands.h"
 
 using namespace mu::notation;
@@ -62,19 +62,19 @@ static const QString VALUE_KEY("value");
 static constexpr int MIN_DISPLAYED_ZOOM_PERCENTAGE = 25;
 
 static const std::map<ViewMode, Command> ALL_VIEW_MODE_MAP {
-    { ViewMode::PAGE, VIEW_MODE_PAGE_COMMAND },
-    { ViewMode::LINE, VIEW_MODE_CONTINUOUS_COMMAND },
-    { ViewMode::SYSTEM, VIEW_MODE_SINGLE_COMMAND },
-    { ViewMode::FLOAT, VIEW_MODE_FLOAT_COMMAND },
+    { ViewMode::PAGE, ViewModePageCommand::id },
+    { ViewMode::LINE, ViewModeContinuousCommand::id },
+    { ViewMode::SYSTEM, ViewModeSingleCommand::id },
+    { ViewMode::FLOAT, ViewModeFloatCommand::id },
 };
 
 static Command zoomTypeToCommand(ZoomType type)
 {
     switch (type) {
-    case ZoomType::Percentage: return ZOOM_TO_PERCENT_COMMAND;
-    case ZoomType::PageWidth: return ZOOM_TO_PAGE_WIDTH_COMMAND;
-    case ZoomType::WholePage: return ZOOM_TO_WHOLE_PAGE_COMMAND;
-    case ZoomType::TwoPages: return ZOOM_TO_TWO_PAGES_COMMAND;
+    case ZoomType::Percentage: return ZoomToPercentCommand::id;
+    case ZoomType::PageWidth: return ZoomToPageWidthCommand::id;
+    case ZoomType::WholePage: return ZoomToWholePageCommand::id;
+    case ZoomType::TwoPages: return ZoomToTwoPagesCommand::id;
     }
 
     return {};
@@ -97,9 +97,9 @@ void NotationStatusBarModel::init()
 {
     TRACEFUNC;
 
-    m_concertPitchItem = makeMenuItem(TOGGLE_CONCERT_PITCH_COMMAND);
+    m_concertPitchItem = makeMenuItem(ToggleConcertPitchCommand::id);
 #ifdef MUSE_MODULE_WORKSPACE
-    m_currentWorkspaceItem = makeMenuItem(WORKSPACES_CONFIGURE_COMMAND);
+    m_currentWorkspaceItem = makeMenuItem(ConfigureWorkspacesCommand::id);
 #else
     m_currentWorkspaceItem = new MenuItem(this);
 #endif
@@ -309,7 +309,7 @@ void NotationStatusBarModel::setNotation(const INotationPtr& notation)
 
 void NotationStatusBarModel::toggleConcertPitch()
 {
-    dispatch(TOGGLE_CONCERT_PITCH_COMMAND);
+    dispatch(ToggleConcertPitchCommand::id);
 }
 
 void NotationStatusBarModel::setCurrentViewMode(const QString& modeCode)
@@ -404,12 +404,12 @@ int NotationStatusBarModel::maxZoomPercentage() const
 
 void NotationStatusBarModel::zoomIn()
 {
-    dispatch(ZOOM_IN_COMMAND);
+    dispatch(ZoomInCommand::id);
 }
 
 void NotationStatusBarModel::zoomOut()
 {
-    dispatch(ZOOM_OUT_COMMAND);
+    dispatch(ZoomOutCommand::id);
 }
 
 void NotationStatusBarModel::handleMenuItem(const QString& itemId)

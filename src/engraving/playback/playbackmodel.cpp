@@ -40,7 +40,6 @@
 #include "defer.h"
 #include "log.h"
 
-using namespace mu;
 using namespace mu::engraving;
 using namespace muse::mpe;
 using namespace muse::async;
@@ -298,6 +297,26 @@ PlaybackData& PlaybackModel::resolveTrackPlaybackData(const ID& partId, const St
     return resolveTrackPlaybackData(idKey(partId, instrumentId));
 }
 
+PitchSet PlaybackModel::soundingPitches(timestamp_t timestamp, const InstrumentTrackIdSet& tracks) const
+{
+    if (m_soundingPitchesCacheDirty || m_soundingPitchesCacheTracks != tracks) {
+        m_soundingPitchesCache.clear();
+
+        for (const InstrumentTrackId& trackId : tracks) {
+            const auto playbackData = m_playbackDataMap.find(trackId);
+            if (playbackData != m_playbackDataMap.cend()) {
+                m_soundingPitchesCache.add(playbackData->second.originEvents);
+            }
+        }
+
+        m_soundingPitchesCache.finalize();
+        m_soundingPitchesCacheTracks = tracks;
+        m_soundingPitchesCacheDirty = false;
+    }
+
+    return m_soundingPitchesCache.pitchesAt(timestamp);
+}
+
 void PlaybackModel::triggerEventsForItems(const std::vector<const EngravingItem*>& items, muse::mpe::duration_t duration, bool flushSound)
 {
     if (items.empty()) {
@@ -421,6 +440,7 @@ void PlaybackModel::update(const int tickFrom, const int tickTo, const track_idx
                            ChangedTrackIdSet* trackChanges)
 {
     m_score->masterScore()->setExpandRepeats(m_expandRepeats);
+    m_soundingPitchesCacheDirty = true;
     updateSetupData();
     updateContext(trackFrom, trackTo, tickFrom, tickTo);
     updateEvents(tickFrom, tickTo, trackFrom, trackTo, trackChanges);

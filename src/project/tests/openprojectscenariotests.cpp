@@ -28,6 +28,7 @@
 
 #include "project/internal/openprojectscenario.h"
 #include "project/projecterrors.h"
+#include "project/types/projecturis.h"
 
 #include "cloud/clouderrors.h"
 #include "engraving/engravingerrors.h"
@@ -42,6 +43,7 @@
 #include "notation/tests/mocks/notationmock.h"
 
 #include "mocks/convertfiletoscorescenariomock.h"
+#include "mocks/downloadfileservicemock.h"
 #include "mocks/mscmetareadermock.h"
 #include "mocks/notationprojectmock.h"
 #include "mocks/notationreadermock.h"
@@ -49,11 +51,13 @@
 #include "mocks/projectautosavermock.h"
 #include "mocks/projectconfigurationmock.h"
 #include "mocks/projectcreatormock.h"
+#include "mocks/projectmigratormock.h"
 #include "mocks/recentfilescontrollermock.h"
 #include "mocks/projectsessionmock.h"
 #include "utils/promisetest.h"
 
 using ::testing::_;
+using ::testing::Field;
 using ::testing::NiceMock;
 using ::testing::Return;
 using ::testing::ReturnRef;
@@ -84,6 +88,8 @@ protected:
         m_museSampler = std::make_shared<NiceMock<musesounds::MuseSamplerCheckStatusScenarioMock> >();
         m_mscMetaReader = std::make_shared<NiceMock<notation::MscMetaReaderMock> >();
         m_convertFileToScoreScenario = std::make_shared<NiceMock<ConvertFileToScoreScenarioMock> >();
+        m_migrator = std::make_shared<NiceMock<ProjectMigratorMock> >();
+        m_downloadFileService = std::make_shared<NiceMock<DownloadFileServiceMock> >();
 
         m_scenario->configuration.set(m_configuration);
         m_scenario->fileSystem.set(m_fileSystem);
@@ -99,6 +105,8 @@ protected:
         m_scenario->museSamplerCheckStatusScenario.set(m_museSampler);
         m_scenario->mscMetaReader.set(m_mscMetaReader);
         m_scenario->convertFileToScoreScenario.set(m_convertFileToScoreScenario);
+        m_scenario->migrator.set(m_migrator);
+        m_scenario->downloadFileService.set(m_downloadFileService);
 
         m_project = std::make_shared<NiceMock<NotationProjectMock> >();
         m_masterNotation = std::make_shared<NiceMock<notation::MasterNotationMock> >();
@@ -150,6 +158,22 @@ protected:
         QDir().mkpath(m_downloadDir.toQString());
         ON_CALL(*m_configuration, cloudProjectPath(_))
         .WillByDefault([this](int id) { return m_downloadDir + "/" + std::to_string(id) + ".mscz"; });
+
+        // Files from a link: only the test host is trusted, and a download never finishes
+        // unless a test says otherwise (see givenFileDownloadFinishesWith).
+        ON_CALL(*m_downloadFileService, validateUrl(_)).WillByDefault([](const QUrl& url) {
+            if (url.isEmpty()) {
+                return resolvedPromise(make_ret(Err::MalformedOpenFileUrl));
+            }
+            return resolvedPromise(url.host() == TRUSTED_HOST ? make_ok() : make_ret(Err::UntrustedOpenFileUrl));
+        });
+        ON_CALL(*m_downloadFileService, downloadFile(_, _)).WillByDefault([] {
+            return Progress();
+        });
+        ON_CALL(*m_readers, reader(std::string("gp5")))
+        .WillByDefault(Return(std::make_shared<NiceMock<NotationReaderMock> >()));
+        ON_CALL(*m_readers, reader(std::string("gpx")))
+        .WillByDefault(Return(std::make_shared<NiceMock<NotationReaderMock> >()));
     }
 
     void TearDown() override
@@ -239,6 +263,36 @@ protected:
         });
     }
 
+    static constexpr const char* TRUSTED_HOST = "files.example.com";
+    static constexpr const char* FILE_URL = "https://files.example.com/scores/123/file";
+
+    //! An open-file deep link to fileUrl
+    static QUrl openFileLink(const QString& fileUrl = FILE_URL, const QString& token = "tok")
+    {
+        return QUrl(QStringLiteral("musescore://open-file?url=") + QUrl::toPercentEncoding(fileUrl)
+                    + "&token=" + token + "&source=example&utm_source=example");
+    }
+
+    //! The download of the file from the link finishes from a deferred call with `rv`: the path of the file or an error
+    void givenFileDownloadFinishesWith(const RetVal<io::path_t>& rv)
+    {
+        ON_CALL(*m_downloadFileService, downloadFile(_, _)).WillByDefault([rv] {
+            Progress progress;
+            async::Async::call(nullptr, [progress, rv]() mutable {
+                progress.finish(rv.ret ? ProgressResult::make_ok(Val(rv.val)) : ProgressResult::make_ret(rv.ret));
+            });
+            return progress;
+        });
+    }
+
+    //! The download of the file from the link fails with the HTTP `status`
+    void givenFileDownloadFailsWith(int status)
+    {
+        Ret ret = make_ret(Err::OpenFileDownloadFailed);
+        ret.setData("status", status);
+        givenFileDownloadFinishesWith(RetVal<io::path_t>::make_ret(ret));
+    }
+
     std::shared_ptr<OpenProjectScenario> m_scenario;
 
     std::shared_ptr<ProjectConfigurationMock> m_configuration;
@@ -256,6 +310,8 @@ protected:
     std::shared_ptr<musesounds::MuseSamplerCheckStatusScenarioMock> m_museSampler;
     std::shared_ptr<notation::MscMetaReaderMock> m_mscMetaReader;
     std::shared_ptr<ConvertFileToScoreScenarioMock> m_convertFileToScoreScenario;
+    std::shared_ptr<ProjectMigratorMock> m_migrator;
+    std::shared_ptr<DownloadFileServiceMock> m_downloadFileService;
 
     std::shared_ptr<NotationProjectMock> m_project;
     std::shared_ptr<notation::MasterNotationMock> m_masterNotation;
@@ -908,6 +964,38 @@ TEST_F(OpenProjectScenarioTests, OpenProject_UnreadableFile_IsReportedAndNotRetr
     EXPECT_FALSE(ret);
 }
 
+TEST_F(OpenProjectScenarioTests, OpenProject_BadFormatWithDetails_ShowsThemAsDetails)
+{
+    //! [GIVEN] A file the importer cannot read, telling what exactly is wrong...
+    ON_CALL(*m_project, load(_, _, _))
+    .WillByDefault(Return(make_ret(engraving::Err::FileBadFormat, String(u"A is expected"))));
+
+    //! [THEN] The user is told about it, and what is wrong is in the details
+    EXPECT_CALL(*m_interactive, error(_, Field(&IInteractive::Text::detailedText, std::string("A is expected")), _, _, _, _))
+    .Times(1);
+
+    //! [WHEN] Opening it...
+    Ret ret = openProject("broken.mid");
+
+    EXPECT_FALSE(ret);
+}
+
+TEST_F(OpenProjectScenarioTests, OpenProject_BadFormatWithoutDetails_ShowsNoDetails)
+{
+    //! [GIVEN] A file the importer cannot read, without telling why...
+    ON_CALL(*m_project, load(_, _, _))
+    .WillByDefault(Return(make_ret(engraving::Err::FileBadFormat)));
+
+    //! [THEN] The user is told about it, without the details
+    EXPECT_CALL(*m_interactive, error(_, Field(&IInteractive::Text::detailedText, std::string()), _, _, _, _))
+    .Times(1);
+
+    //! [WHEN] Opening it...
+    Ret ret = openProject("broken.mid");
+
+    EXPECT_FALSE(ret);
+}
+
 TEST_F(OpenProjectScenarioTests, OpenProject_UserCancelledTheLoad_AsksNothingFurther)
 {
     //! [GIVEN] A load the user cancelled from inside, for instance at a format prompt...
@@ -917,6 +1005,140 @@ TEST_F(OpenProjectScenarioTests, OpenProject_UserCancelledTheLoad_AsksNothingFur
     //! [THEN] Cancelling is not an error to report, and nothing is retried
     EXPECT_CALL(*m_interactive, error(_, _, _, _, _, _)).Times(0);
     EXPECT_CALL(*m_interactive, warning(_, _, _, _, _, _)).Times(0);
+    EXPECT_CALL(*m_project, load(_, _, _)).Times(1);
+
+    //! [WHEN] Opening it...
+    openProject("score.mscz");
+}
+
+// ─── Migrating a score from an older version ─────────────────────────────────
+
+TEST_F(OpenProjectScenarioTests, OpenProject_FileToAskAboutMigration_AsksBeforeLoadingAndRemembersTheAnswer)
+{
+    //! [GIVEN] A score written by 3.6, about which the user is to be asked
+    ProjectMeta meta;
+    meta.mscVersion = 302;
+    meta.musescoreVersion = "3.6.2";
+    ON_CALL(*m_mscMetaReader, readMeta(_)).WillByDefault(Return(RetVal<ProjectMeta>::make_ok(meta)));
+    ON_CALL(*m_migrator, migrationType(302)).WillByDefault(Return(MigrationType::Ver_3_6));
+
+    ::testing::InSequence seq;
+
+    //! [THEN] The dialog tells the version the file was written by, and the user answers
+    EXPECT_CALL(*m_interactive, open(::testing::Matcher<const UriQuery&>(_)))
+    .WillOnce([](const UriQuery& query) {
+        EXPECT_EQ(query.uri(), MIGRATION_URI);
+        EXPECT_EQ(query.param("appVersion").toString(), "3.6.2");
+
+        return dialogAnswer(RetVal<Val>::make_ok(Val::fromQVariant(QVariantMap {
+                { "isApplyMigration", true },
+                { "isAskAgain", false },
+                { "isApplyLeland", true },
+                { "isApplyEdwin", false },
+                { "isRemapPercussion", true },
+            })));
+    });
+
+    //! [THEN] The answer is remembered for the migration, and only then the score is loaded
+    EXPECT_CALL(*m_configuration, setMigrationOptions(MigrationType::Ver_3_6, _, _))
+    .WillOnce([](MigrationType, const MigrationOptions& options, bool) {
+        EXPECT_TRUE(options.isApplyMigration);
+        EXPECT_FALSE(options.isAskAgain);
+        EXPECT_FALSE(options.isApplyEdwin);
+        EXPECT_TRUE(options.isValid());
+    });
+    EXPECT_CALL(*m_project, load(_, _, _)).WillOnce(Return(make_ok()));
+
+    //! [WHEN] Opening it...
+    Ret ret = openProject("score.mscz");
+
+    EXPECT_TRUE(ret);
+}
+
+TEST_F(OpenProjectScenarioTests, OpenProject_UserCancelsTheMigrationQuestion_LoadsNothing)
+{
+    //! [GIVEN] A score about which the user is to be asked, and a user who cancels
+    ProjectMeta meta;
+    meta.mscVersion = 302;
+    ON_CALL(*m_mscMetaReader, readMeta(_)).WillByDefault(Return(RetVal<ProjectMeta>::make_ok(meta)));
+    ON_CALL(*m_migrator, migrationType(_)).WillByDefault(Return(MigrationType::Ver_3_6));
+    ON_CALL(*m_interactive, open(::testing::Matcher<const UriQuery&>(_)))
+    .WillByDefault([] { return dialogAnswer(RetVal<Val>(make_ret(Ret::Code::Cancel))); });
+
+    //! [THEN] Nothing is remembered, loaded or opened
+    EXPECT_CALL(*m_configuration, setMigrationOptions(_, _, _)).Times(0);
+    EXPECT_CALL(*m_project, load(_, _, _)).Times(0);
+    EXPECT_CALL(*m_projectSession, setProject(_)).Times(0);
+
+    //! [WHEN] Opening it...
+    Ret ret = openProject("score.mscz");
+
+    EXPECT_EQ(ret.code(), static_cast<int>(Ret::Code::Cancel));
+}
+
+TEST_F(OpenProjectScenarioTests, OpenProject_FileToAskAboutMigrationWithABrokenThumbnail_StillAsks)
+{
+    //! [GIVEN] A score written by 3.6, whose thumbnail cannot be decoded
+    ProjectMeta meta;
+    meta.mscVersion = 302;
+    RetVal<ProjectMeta> rv;
+    rv.ret = make_ret(Ret::Code::BadData);
+    rv.val = meta;
+    ON_CALL(*m_mscMetaReader, readMeta(_)).WillByDefault(Return(rv));
+    ON_CALL(*m_migrator, migrationType(302)).WillByDefault(Return(MigrationType::Ver_3_6));
+
+    //! [THEN] The user is still asked about the migration
+    EXPECT_CALL(*m_interactive, open(::testing::Matcher<const UriQuery&>(_)))
+    .WillOnce([] { return dialogAnswer(RetVal<Val>::make_ok(Val::fromQVariant(QVariantMap()))); });
+
+    //! [WHEN] Opening it...
+    openProject("score.mscz");
+}
+
+TEST_F(OpenProjectScenarioTests, OpenProject_UnreadableFile_AsksNothingAboutMigration)
+{
+    //! [GIVEN] A file whose version cannot be read
+    ON_CALL(*m_mscMetaReader, readMeta(_)).WillByDefault(Return(RetVal<ProjectMeta>(make_ret(Ret::Code::InternalError))));
+
+    //! [THEN] Nothing is asked, loading tells what is wrong with it
+    EXPECT_CALL(*m_migrator, migrationType(_)).Times(0);
+    EXPECT_CALL(*m_interactive, open(::testing::Matcher<const UriQuery&>(_))).Times(0);
+    EXPECT_CALL(*m_project, load(_, _, _)).Times(1);
+
+    //! [WHEN] Opening it...
+    openProject("score.mscz");
+}
+
+TEST_F(OpenProjectScenarioTests, OpenProject_NothingToAskAboutMigration_JustLoads)
+{
+    //! [GIVEN] A score that needs no migration
+    ProjectMeta meta;
+    meta.mscVersion = 460;
+    ON_CALL(*m_mscMetaReader, readMeta(_)).WillByDefault(Return(RetVal<ProjectMeta>::make_ok(meta)));
+    ON_CALL(*m_migrator, migrationType(_)).WillByDefault(Return(MigrationType::Unknown));
+
+    //! [THEN] No dialog, the score is loaded
+    EXPECT_CALL(*m_interactive, open(::testing::Matcher<const UriQuery&>(_))).Times(0);
+    EXPECT_CALL(*m_project, load(_, _, _)).Times(1);
+
+    //! [WHEN] Opening it...
+    openProject("score.mscz");
+}
+
+TEST_F(OpenProjectScenarioTests, OpenProject_UserChoseNotToBeAskedAgain_JustLoads)
+{
+    //! [GIVEN] A score written by 3.6, and the user chose not to be asked again
+    ProjectMeta meta;
+    meta.mscVersion = 302;
+    ON_CALL(*m_mscMetaReader, readMeta(_)).WillByDefault(Return(RetVal<ProjectMeta>::make_ok(meta)));
+    ON_CALL(*m_migrator, migrationType(302)).WillByDefault(Return(MigrationType::Ver_3_6));
+
+    MigrationOptions saved;
+    saved.isAskAgain = false;
+    ON_CALL(*m_configuration, migrationOptions(MigrationType::Ver_3_6)).WillByDefault(Return(saved));
+
+    //! [THEN] No dialog, the score is loaded
+    EXPECT_CALL(*m_interactive, open(::testing::Matcher<const UriQuery&>(_))).Times(0);
     EXPECT_CALL(*m_project, load(_, _, _)).Times(1);
 
     //! [WHEN] Opening it...
@@ -1047,5 +1269,161 @@ TEST_F(OpenProjectScenarioTests, DownloadCloudScore_SignedOutButLogsIn_ProceedsW
     //! [WHEN] Opening a cloud score, and letting it get as far as the download...
     startDownloadAndOpenCloudProject(42);
     drainDeferredCalls();
+}
+
+// ─── Opening a file from a link (open-file) ──────────────────────────────────
+
+TEST_F(OpenProjectScenarioTests, IsUrlSupported_OpenFileLink_IsAccepted)
+{
+    EXPECT_TRUE(m_scenario->isUrlSupported(openFileLink()));
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_NoFileUrl_IsRejected)
+{
+    //! [GIVEN] An open-file link without the file url...
+    //! [THEN] Nothing is downloaded, and the user is told
+    EXPECT_CALL(*m_downloadFileService, downloadFile(_, _)).Times(0);
+    EXPECT_CALL(*m_interactive, warning(_, _, _, _, _, _)).Times(1);
+
+    //! [WHEN] Following it...
+    Ret ret = openProject(ProjectFile(QUrl("musescore://open-file?token=tok")));
+
+    EXPECT_EQ(ret.code(), int(Err::MalformedOpenFileUrl));
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_UntrustedHost_IsRejectedWithoutDownloading)
+{
+    //! [GIVEN] A link to a file on a host that is not trusted...
+    //! [THEN] Nothing is downloaded, and the user is told
+    EXPECT_CALL(*m_downloadFileService, downloadFile(_, _)).Times(0);
+    EXPECT_CALL(*m_interactive, warning(_, _, _, _, _, _)).Times(1);
+
+    //! [WHEN] Following it...
+    Ret ret = openProject(ProjectFile(openFileLink("https://evil.example.com/file.gp5")));
+
+    EXPECT_EQ(ret.code(), int(Err::UntrustedOpenFileUrl));
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_TrustedHost_DownloadsTheFileWithTheToken)
+{
+    //! [GIVEN] A link to a file on a trusted host...
+    //! [THEN] The file from the link is downloaded with the token from the link
+    EXPECT_CALL(*m_downloadFileService, downloadFile(QUrl(FILE_URL), QString("tok"))).Times(1);
+
+    //! [THEN] No musescore.com sign-in is needed
+    EXPECT_CALL(*m_interactive, open(IsLoginDialog())).Times(0);
+
+    //! [WHEN] Following the link, and letting it get as far as the download...
+    startOpenProject(ProjectFile(openFileLink()));
+    drainDeferredCalls();
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_Downloaded_OpensAsANewUnsavedScoreAndRemovesTheFile)
+{
+    //! [GIVEN] The file is downloaded...
+    const io::path_t downloadedPath = m_downloadDir + "/downloadedFile_123456.gp5";
+    givenFileDownloadFinishesWith(RetVal<io::path_t>::make_ok(downloadedPath));
+
+    //! [THEN] It is opened from there and removed
+    EXPECT_CALL(*m_project, load(downloadedPath, _, _)).Times(1);
+    EXPECT_CALL(*m_fileSystem, remove(downloadedPath, _)).Times(1);
+
+    //! [THEN] As a new score that is not in the recent files
+    EXPECT_CALL(*m_project, markAsNewlyCreated()).Times(1);
+    EXPECT_CALL(*m_recentFiles, prependRecentFile(_)).Times(0);
+    EXPECT_CALL(*m_projectSession, setProject(_)).Times(1);
+
+    //! [WHEN] Following the link...
+    Ret ret = openProject(ProjectFile(openFileLink()));
+
+    EXPECT_TRUE(ret);
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_LinkExpired_SendsTheUserBackWithoutRetry)
+{
+    //! [GIVEN] The token has expired...
+    givenFileDownloadFailsWith(410);
+
+    //! [THEN] The user is told once, with no retry offered, and nothing is opened
+    EXPECT_CALL(*m_interactive, warning(_, _, ::testing::IsEmpty(), _, _, _)).Times(1);
+    EXPECT_CALL(*m_downloadFileService, downloadFile(_, _)).Times(1);
+    EXPECT_CALL(*m_project, load(_, _, _)).Times(0);
+
+    //! [WHEN] Following the link...
+    Ret ret = openProject(ProjectFile(openFileLink()));
+
+    EXPECT_EQ(ret.code(), int(Err::OpenFileDownloadFailed));
+    EXPECT_EQ(ret.data<int>("status", -1), 410);
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_ServerErrorAndUserRetries_DownloadsAgain)
+{
+    //! [GIVEN] The server fails, and the user retries once and then gives up...
+    givenFileDownloadFailsWith(503);
+    EXPECT_CALL(*m_interactive, warning(_, _, ::testing::SizeIs(2), _, _, _))
+    .WillOnce([] { return dialogResult(IInteractive::Button::Retry); })
+    .WillOnce([] { return dialogResult(IInteractive::Button::Cancel); });
+
+    //! [THEN] The file is downloaded twice
+    EXPECT_CALL(*m_downloadFileService, downloadFile(_, _)).Times(2);
+
+    //! [WHEN] Following the link...
+    Ret ret = openProject(ProjectFile(openFileLink()));
+
+    EXPECT_EQ(ret.code(), int(Err::OpenFileDownloadFailed));
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_Downloading_ShowsTheProgress)
+{
+    //! [GIVEN] The file is being downloaded...
+    Progress downloadProgress;
+    ON_CALL(*m_downloadFileService, downloadFile(_, _)).WillByDefault(Return(downloadProgress));
+
+    //! [THEN] The user sees the progress of the download, named after the host
+    Progress shownProgress;
+    EXPECT_CALL(*m_interactive, showProgress(::testing::HasSubstr(TRUSTED_HOST), _))
+    .WillOnce([&shownProgress](const std::string&, Progress progress) {
+        shownProgress = progress;
+    });
+
+    //! [WHEN] Following the link...
+    startOpenProject(ProjectFile(openFileLink()));
+    drainDeferredCalls();
+
+    //! [THEN] Canceling it in the dialog cancels the download
+    shownProgress.cancel();
+    EXPECT_TRUE(downloadProgress.isCanceled());
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_UserCancelsTheDownload_NothingElseIsShownOrOpened)
+{
+    //! [GIVEN] The user cancels the download in the progress dialog...
+    givenFileDownloadFinishesWith(RetVal<io::path_t>::make_ret(Ret::Code::Cancel));
+
+    //! [THEN] No error is shown, nothing is downloaded again or opened
+    EXPECT_CALL(*m_interactive, warning(_, _, _, _, _, _)).Times(0);
+    EXPECT_CALL(*m_downloadFileService, downloadFile(_, _)).Times(1);
+    EXPECT_CALL(*m_project, load(_, _, _)).Times(0);
+
+    //! [WHEN] Following the link...
+    Ret ret = openProject(ProjectFile(openFileLink()));
+
+    EXPECT_EQ(ret.code(), int(Ret::Code::Cancel));
+}
+
+TEST_F(OpenProjectScenarioTests, OpenFileUrl_WindowIsTaken_OpensTheLinkInANewWindow)
+{
+    //! [GIVEN] This window already holds a score...
+    ON_CALL(*m_projectSession, project()).WillByDefault(Return(m_project));
+
+    //! [THEN] The link goes to a new window, and nothing is downloaded here
+    const QUrl link = openFileLink();
+    EXPECT_CALL(*m_multiwindows, openNewWindow(QStringList { link.toString(QUrl::FullyEncoded) })).Times(1);
+    EXPECT_CALL(*m_downloadFileService, downloadFile(_, _)).Times(0);
+
+    //! [WHEN] Following the link...
+    Ret ret = openProject(ProjectFile(link));
+
+    EXPECT_TRUE(ret);
 }
 }

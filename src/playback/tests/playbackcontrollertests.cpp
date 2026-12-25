@@ -270,6 +270,10 @@ protected:
         ON_CALL(*m_notationPlayback, playedTickToSec(_)).WillByDefault([](midi::tick_t tick) {
             return audio::secs_t(tick / static_cast<double>(TICKS_PER_SEC));
         });
+        //! NOTE Envelopes are built from automation curves, which are in utick space
+        ON_CALL(*m_notationPlayback, utickToSec(_)).WillByDefault([](midi::tick_t utick) {
+            return audio::secs_t(utick / static_cast<double>(TICKS_PER_SEC));
+        });
 
         //! NOTE A valid input skips the sound profile lookup
         audio::AudioInputParams inputParams;
@@ -601,8 +605,8 @@ TEST_F(PlaybackControllerTests, ResendsAllEnvelopesOnTempoChange)
     startPlayback();
 
     // [GIVEN] The tempo doubles
-    ON_CALL(*m_notationPlayback, playedTickToSec(_)).WillByDefault([](midi::tick_t tick) {
-        return audio::secs_t(tick / (2.0 * TICKS_PER_SEC));
+    ON_CALL(*m_notationPlayback, utickToSec(_)).WillByDefault([](midi::tick_t utick) {
+        return audio::secs_t(utick / (2.0 * TICKS_PER_SEC));
     });
 
     // [THEN] Both envelopes are rebuilt with the new seconds
@@ -664,5 +668,24 @@ TEST_F(PlaybackControllerTests, DropsEnvelopeWhenCurveIsCleared)
 
     // [WHEN] The point is erased
     automationData->editPoints(TRACK_VOLUME_KEY, erasePoint(TICKS_PER_SEC));
+}
+
+TEST_F(PlaybackControllerTests, AudibleTracksDropMutedTrack)
+{
+    // [GIVEN] A set-up project with one track
+    setUpProject(std::make_shared<notation::AutomationData>());
+    startPlayback();
+
+    int changedCount = 0;
+    m_controller->audibleInstrumentTrackIdsChanged().onNotify(this, [&changedCount]() {
+        ++changedCount;
+    });
+
+    // [WHEN] The track is muted
+    m_controller->setTrackSoloMuteState(TRACK_ID, { /*mute*/ true, /*solo*/ false });
+
+    // [THEN] The track is no longer audible, and the change is notified once
+    EXPECT_TRUE(m_controller->audibleInstrumentTrackIds().empty());
+    EXPECT_EQ(changedCount, 1);
 }
 }

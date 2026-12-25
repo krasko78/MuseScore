@@ -25,6 +25,7 @@
 #include "part.h"
 #include "segment.h"
 #include "sharedpart.h"
+#include "translation.h"
 
 using namespace mu::engraving;
 
@@ -42,15 +43,14 @@ char16_t StaveSharingChange::iconCode() const
 {
     const StaveSharingState* state = staveSharingState();
     if (state && state->isReset()) {
-        return 0xEF19;
+        return 0xF4E6;
     }
 
     if (state && !state->isUserMapValid()) {
-        return 0xF3CE;
+        return 0xF4E8;
     }
 
-    // TODO: placeholder icon
-    return 0xF499;
+    return 0xF4E7;
 }
 
 const StaveSharingState* StaveSharingChange::staveSharingState() const
@@ -68,7 +68,7 @@ String StaveSharingChange::accessibleInfo() const
 {
     const StaveSharingState* state = staveSharingState();
     if (state && state->isReset()) {
-        return TranslatableString("engraving", u"Reset stave sharing change(s)", nullptr, 1).translated();
+        return muse::mtrc("engraving", "Stave sharing reset");
     }
 
     return EngravingItem::accessibleInfo();

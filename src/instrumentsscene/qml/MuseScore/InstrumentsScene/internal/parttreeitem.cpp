@@ -21,12 +21,17 @@
  */
 #include "parttreeitem.h"
 
-#include "async/notifylist.h"
+#include <algorithm>
 
-#include "engraving/dom/sharedpart.h"
+#include "engraving/dom/engravingitem.h"
+#include "engraving/dom/linkedobjects.h"
+#include "engraving/dom/part.h"
+#include "engraving/dom/staff.h"
 
 #include "notation/inotation.h"
 #include "notation/inotationparts.h"
+
+#include "stafftreeitem.h"
 
 #include "log.h"
 
@@ -57,7 +62,6 @@ void PartTreeItem::init(const notation::Part* masterPart)
     }
 
     bool visible = m_partExists && part->getProperty(Pid::VISIBLE).toBool();
-    bool enabled = !(part->sharedPart() && part->sharedPart()->enabled());
 
     setId(part->id());
 
@@ -65,11 +69,8 @@ void PartTreeItem::init(const notation::Part* masterPart)
     setTitle(instName.simplified()); // Collapse whitespace...
 
     setIsVisible(visible);
-    setIsEnabled(enabled);
-    setSettingsAvailable(m_partExists);
-    setSettingsEnabled(m_partExists);
-    setIsExpandable(m_partExists);
     setIsRemovable(m_partExists);
+    setSettingsEnabled(m_partExists);
 
     m_part = part;
     m_ignoreVisibilityChange = false;
@@ -80,20 +81,47 @@ const Part* PartTreeItem::part() const
     return m_part;
 }
 
+bool PartTreeItem::existsInScore() const
+{
+    return m_partExists;
+}
+
+PartTreeItem* PartTreeItem::sharedGroupHeader() const
+{
+    if (type() == LayoutPanelItemType::SHARED_PART) {
+        return const_cast<PartTreeItem*>(this);
+    }
+
+    AbstractLayoutPanelTreeItem* parent = parentItem();
+    return parent && parent->type() == LayoutPanelItemType::SHARED_PART ? static_cast<PartTreeItem*>(parent) : nullptr;
+}
+
 void PartTreeItem::onScoreChanged(const mu::engraving::ScoreChanges&)
 {
     if (!m_part) {
         return;
     }
 
-    const String instName = m_part->partName();
-    setTitle(instName.simplified()); // Collapse whitespace...
+    setTitle(m_part->partName().simplified());
+    updateVisibility();
+}
 
+void PartTreeItem::onChildrenChanged()
+{
+    for (AbstractLayoutPanelTreeItem* child : childItems()) {
+        if (child->type() == LayoutPanelItemType::STAFF) {
+            connect(child, &AbstractLayoutPanelTreeItem::isSelectedChanged, this, qOverload<>(&PartTreeItem::updateStaffLinkIndicators),
+                    Qt::UniqueConnection);
+        }
+    }
+
+    updateStaffLinks();
+}
+
+void PartTreeItem::updateVisibility()
+{
     m_ignoreVisibilityChange = true;
     setIsVisible(m_partExists && m_part->getProperty(Pid::VISIBLE).toBool());
-    if (!m_part->isSharedPart()) {
-        setIsEnabled(!(m_part->sharedPart() && m_part->sharedPart()->enabled()));
-    }
     m_ignoreVisibilityChange = false;
 }
 
@@ -170,17 +198,7 @@ size_t PartTreeItem::resolveNewPartIndex(const ID& partId) const
     return parts.size();
 }
 
-void PartTreeItem::moveChildren(int sourceRow, int count, AbstractLayoutPanelTreeItem* destinationParent,
-                                int destinationRow, bool updateNotation)
-{
-    AbstractLayoutPanelTreeItem::moveChildren(sourceRow, count, destinationParent, destinationRow, updateNotation);
-
-    if (updateNotation) {
-        applyToScore();
-    }
-}
-
-void PartTreeItem::applyToScore()
+void PartTreeItem::applyChildrenOrderToScore()
 {
     IDList staffIds;
     for (const AbstractLayoutPanelTreeItem* child : childItems()) {
@@ -192,32 +210,194 @@ void PartTreeItem::applyToScore()
     notation()->parts()->reorderStaves(staffIds);
 }
 
-void PartTreeItem::removeChildren(int row, int count, bool deleteChild)
+bool PartTreeItem::needsRemovalConfirmation() const
 {
-    IDList stavesIds;
-
-    for (int i = row; i < row + count; ++i) {
-        stavesIds.push_back(childAtRow(i)->id());
-    }
-
-    // Remove the children first, then remove the staves
-    // so we don't try to remove them twice when notified by removeStaves()
-    AbstractLayoutPanelTreeItem::removeChildren(row, count, deleteChild);
-
-    if (deleteChild) {
-        masterNotation()->parts()->removeStaves(stavesIds);
-    }
+    // Also removed from the part scores
+    return !masterNotation()->excerpts().empty();
 }
 
-bool PartTreeItem::canAcceptDrop(const QVariant& obj) const
+void PartTreeItem::collectRemoval(INotationParts::ItemsRemoval& removal) const
 {
-    if (auto item = dynamic_cast<const AbstractLayoutPanelTreeItem*>(obj.value<QObject*>())) {
-        if (item->type() == LayoutPanelItemType::SYSTEM_OBJECTS_LAYER) {
-            return true;
+    removal.partIds.push_back(id());
+}
+
+bool PartTreeItem::canAcceptDrop(const AbstractLayoutPanelTreeItem* dragged, LayoutPanelItemType::DropPosition) const
+{
+    const PartTreeItem* group = groupToJoin(dragged);
+    if (!group) {
+        return true;
+    }
+
+    // Only from above: resolveMove() puts it after the group
+    const PartTreeItem* draggedGroup = static_cast<const PartTreeItem*>(dragged)->sharedGroupHeader();
+    const AbstractLayoutPanelTreeItem* draggedRootRow = draggedGroup ? draggedGroup : dragged;
+
+    return draggedRootRow->row() < group->row();
+}
+
+AbstractLayoutPanelTreeItem* PartTreeItem::dropTarget(const AbstractLayoutPanelTreeItem* dragged,
+                                                      LayoutPanelItemType::DropPosition position) const
+{
+    return position != LayoutPanelItemType::BELOW_ITEM ? groupToJoin(dragged) : nullptr;
+}
+
+PartTreeItem* PartTreeItem::groupToJoin(const AbstractLayoutPanelTreeItem* dragged) const
+{
+    if (dragged->type() != LayoutPanelItemType::PART) {
+        return nullptr;
+    }
+
+    const PartTreeItem* draggedPart = static_cast<const PartTreeItem*>(dragged);
+    if (!notation()->parts()->canShareStaves(draggedPart->part())) {
+        return nullptr;
+    }
+
+    PartTreeItem* group = sharedGroupHeader();
+    if (!group || draggedPart->sharedGroupHeader() == group) {
+        return nullptr;
+    }
+
+    return group;
+}
+
+std::optional<AbstractLayoutPanelTreeItem::RowMove> PartTreeItem::resolveMove(int firstRow, int lastRow, int targetRow) const
+{
+    if (childType(targetRow) == LayoutPanelItemType::CONTROL_ADD_STAFF) {
+        return std::nullopt;
+    }
+
+    return AbstractLayoutPanelTreeItem::resolveMove(firstRow, lastRow, targetRow);
+}
+
+bool PartTreeItem::isSelectedInScore(const std::vector<mu::engraving::EngravingItem*>& selection) const
+{
+    return std::any_of(selection.cbegin(), selection.cend(), [this](const mu::engraving::EngravingItem* element) {
+        return element->part() && element->part()->id() == id();
+    });
+}
+
+std::vector<PartTreeItem::StaffRow> PartTreeItem::staffRows() const
+{
+    std::vector<StaffRow> rows;
+    for (AbstractLayoutPanelTreeItem* child : childItems()) {
+        if (child->type() != LayoutPanelItemType::STAFF) {
+            continue;
+        }
+
+        const Staff* staff = notation()->parts()->staff(child->id());
+        rows.push_back({ static_cast<StaffTreeItem*>(child), staff ? staff->links() : nullptr });
+    }
+
+    return rows;
+}
+
+void PartTreeItem::updateStaffLinks()
+{
+    const std::vector<StaffRow> rows = staffRows();
+
+    QHash<QString, int> nameCounts;
+    for (const StaffRow& row : rows) {
+        ++nameCounts[row.item->staffName()];
+    }
+
+    QHash<QString, int> nameOrdinals;
+    QHash<const LinkedObjects*, std::vector<const StaffTreeItem*> > linkGroups;
+    for (const StaffRow& row : rows) {
+        const QString& name = row.item->staffName();
+        row.item->setTitle(nameCounts[name] > 1 ? QString("%1 (%2)").arg(name).arg(++nameOrdinals[name]) : name);
+
+        if (row.links) {
+            linkGroups[row.links].push_back(row.item);
         }
     }
 
-    return AbstractLayoutPanelTreeItem::canAcceptDrop(obj);
+    for (const StaffRow& row : rows) {
+        QStringList linkedTitles;
+        for (const StaffTreeItem* other : linkGroups.value(row.links)) {
+            if (other != row.item) {
+                linkedTitles << other->title();
+            }
+        }
+
+        row.item->setLinkedStaffTitles(linkedTitles);
+    }
+
+    QVariantMap linkIndicators;
+    for (auto it = linkGroups.cbegin(); it != linkGroups.cend(); ++it) {
+        if (it.value().size() < 2) { // a line needs two linked staves in this part
+            continue;
+        }
+
+        const std::vector<LinkIndicator> indicators = staffLinkIndicators(rows, it.key());
+        QVariantMap groupIndicators;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            groupIndicators.insert(rows.at(i).item->id().toQString(), indicators.at(i).toMap());
+        }
+
+        for (const StaffTreeItem* staff : it.value()) {
+            linkIndicators.insert(staff->id().toQString(), groupIndicators);
+        }
+    }
+
+    if (m_linkIndicators != linkIndicators) {
+        m_linkIndicators = linkIndicators;
+        emit linkIndicatorsChanged();
+    }
+
+    updateStaffLinkIndicators(rows);
+}
+
+QVariantMap PartTreeItem::linkIndicators() const
+{
+    return m_linkIndicators;
+}
+
+void PartTreeItem::updateStaffLinkIndicators()
+{
+    updateStaffLinkIndicators(staffRows());
+}
+
+void PartTreeItem::updateStaffLinkIndicators(const std::vector<StaffRow>& rows)
+{
+    const auto selected = std::find_if(rows.cbegin(), rows.cend(), [](const StaffRow& row) {
+        return row.item->isLinked() && row.item->isSelected();
+    });
+    const LinkedObjects* selectedLinks = selected != rows.cend() ? selected->links : nullptr;
+
+    const std::vector<LinkIndicator> indicators = staffLinkIndicators(rows, selectedLinks);
+    for (size_t i = 0; i < rows.size(); ++i) {
+        rows.at(i).item->setLinkIndicator(indicators.at(i));
+    }
+}
+
+std::vector<LinkIndicator> PartTreeItem::staffLinkIndicators(const std::vector<StaffRow>& rows, const LinkedObjects* activeLinks)
+{
+    size_t firstRow = rows.size();
+    size_t lastRow = 0;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (activeLinks && rows.at(i).links == activeLinks) {
+            firstRow = std::min(firstRow, i);
+            lastRow = i;
+        }
+    }
+
+    std::vector<LinkIndicator> indicators;
+    indicators.reserve(rows.size());
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const bool isConnected = activeLinks && rows.at(i).links == activeLinks;
+        const bool up = i > firstRow && i <= lastRow;
+        const bool down = i >= firstRow && i < lastRow;
+
+        indicators.push_back(LinkIndicator {
+            .up = up,
+            .down = down,
+            .showsIcon = rows.at(i).item->isLinked() && (isConnected || !up || !down),
+            .dimmed = activeLinks && !isConnected,
+        });
+    }
+
+    return indicators;
 }
 
 QString PartTreeItem::instrumentId() const

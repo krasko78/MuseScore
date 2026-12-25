@@ -59,15 +59,25 @@ qt_add_qml_module(instrumentsscene_qml
         InstrumentsDialog.qml
         internal/FamilyView.qml
         internal/InstrumentSettingsPopup.qml
+        internal/InstrumentsOnScoreDelegate.qml
         internal/InstrumentsOnScoreView.qml
         internal/InstrumentsView.qml
         internal/LayoutControlPanel.qml
         internal/LayoutPanelAddButton.qml
-        internal/LayoutPanelAddStaffButton.qml
-        internal/LayoutPanelItemDelegate.qml
-        internal/LayoutPanelItemRow.qml
+        internal/LayoutPanelAddStaffDelegate.qml
+        internal/LayoutPanelDragPreview.qml
+        internal/LayoutPanelGroupedRowDelegate.qml
         internal/LayoutPanelItemSettingsPopup.qml
+        internal/LayoutPanelPartDelegate.qml
+        internal/LayoutPanelRowContext.qml
+        internal/LayoutPanelRowDelegate.qml
+        internal/LayoutPanelSettingsButton.qml
+        internal/LayoutPanelSharedGroupDelegate.qml
+        internal/LayoutPanelStaffControls.qml
+        internal/LayoutPanelStaffDelegate.qml
+        internal/LayoutPanelSystemObjectsDelegate.qml
         internal/LayoutPanelTree.qml
+        internal/LayoutPanelVisibilityControls.qml
         internal/StaffSettingsPopup.qml
         internal/SystemObjectsLayerHelpPopup.qml
         internal/SystemObjectsLayerSettingsPopup.qml
@@ -75,7 +85,6 @@ qt_add_qml_module(instrumentsscene_qml
     IMPORTS
         TARGET muse_ui_qml
         TARGET muse_uicomponents_qml
-        TARGET muse_legacytreeview_qml
 )
 
 fixup_qml_module_dependencies(instrumentsscene_qml)
