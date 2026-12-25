@@ -54,6 +54,10 @@ static const Settings::Key THIN_NOTE_INPUT_CURSOR(MODULE_NAME, "ui/canvas/thinNo
 
 void NotationViewConfiguration::init()
 {
+    engravingConfiguration()->activeGripColorChanged().onReceive(this, [this](const Color&) { // krasko
+        m_foregroundChanged.notify();
+    });
+
     engravingConfiguration()->displayedDefaultColorChanged().onReceive(this, [this](bool inverted, const muse::draw::Color&) {
         if (inverted == shouldInvertScore()) {
             m_notationColorChanged.notify();

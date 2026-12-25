@@ -268,10 +268,6 @@ void NotationConfiguration::init()
         m_midiInputUseWrittenPitch.set(val.toBool());
     });
 
-    engravingConfiguration()->activeGripColorChanged().onReceive(this, [this](const Color&) { // krasko
-        m_foregroundChanged.notify();
-    });
-
     mu::engraving::MScore::warnPitchRange = colorNotesOutsideOfUsablePitchRange();
     mu::engraving::MScore::warnGuitarBends = warnGuitarBends();
 
