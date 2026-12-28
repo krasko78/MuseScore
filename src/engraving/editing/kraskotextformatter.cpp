@@ -1021,6 +1021,10 @@ void formatKraskoText(TextBase* text)
             }
         }
 
+        if (nextText && !nextChanged) {
+            break;
+        }
+
         if (nextText) {
             currentFrame = nextFrame;
             currentText = nextText;
