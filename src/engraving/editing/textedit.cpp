@@ -21,6 +21,7 @@
  */
 
 #include "textedit.h"
+#include "kraskotextformatter.h" // krasko
 
 #include "mscoreview.h"
 #include "navigation.h"
@@ -255,6 +256,7 @@ void TextBase::endEdit(EditData& ed)
     score()->addRefresh(canvasBoundingRect().adjusted(-w, -w, w, w));
 
     commitText();
+    formatKraskoText(this); // krasko
 }
 
 void TextBase::commitText()

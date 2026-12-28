@@ -226,6 +226,8 @@ target_sources(engraving PRIVATE
     editing/splitjoinmeasure.cpp
     editing/splitjoinmeasure.h
     editing/staffconfig.h
+    editing/kraskotextformatter.cpp # krasko
+    editing/kraskotextformatter.h # krasko
     editing/textedit.cpp
     editing/textedit.h
     editing/transaction/transaction.cpp

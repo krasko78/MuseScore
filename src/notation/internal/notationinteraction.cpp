@@ -4421,7 +4421,17 @@ void NotationInteraction::endEditText()
     }
 
     TextBase* editedElement = toTextBase(m_editData.element);
+
+    // krasko start: CoPilot added the undoStack changed notification here because formatting
+    // krasko text wasn't updating the undo/redo history and the Undo menu item. Now it does.
+    const size_t undoIndexBefore = m_undoStack->currentStateIndex();
+    const size_t undoActionCountBefore = m_undoStack->undoRedoActionCount();
     doEndEditElement();
+    if (m_undoStack->currentStateIndex() != undoIndexBefore
+        || m_undoStack->undoRedoActionCount() != undoActionCountBefore) {
+        m_undoStack->stackChanged().notify();
+    }
+    // krasko end
 
     m_isEditingElementChanged.notify();
     notifyAboutTextEditingEnded(editedElement);

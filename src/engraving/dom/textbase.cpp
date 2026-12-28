@@ -1684,6 +1684,10 @@ void TextBase::createBlocks(LayoutData* ldata) const
     TextCursor cursor = *m_cursor;
     cursor.setRow(0);
     cursor.setColumn(0);
+    // krasko start: added by CoPilot to fix an issue with kraskotextformatter where ending
+    // text editing, while the text cursor is in italics text, makes the entire text italic.
+    cursor.init();
+    // krasko end
 
     int state = 0;
     String token;
